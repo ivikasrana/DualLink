@@ -1,0 +1,8 @@
+DualLink's virtual NIC uses two third-party programs, downloaded unmodified by build.ps1 into dist\tun:
+
+tun2socks v2.7.0 - https://github.com/xjasonlyu/tun2socks
+  GPL-3.0. Run as a separate process; source at the URL above.
+
+wintun.dll 0.14.1 - https://www.wintun.net
+  Copyright WireGuard LLC. Prebuilt Binaries License (see wintun-0.14.1.zip, LICENSE.txt): used unmodified
+  via its public API by tun2socks.

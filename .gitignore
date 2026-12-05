@@ -1,0 +1,12 @@
+bin/
+obj/
+dist/
+*.user
+.vs/
+
+.tools/
+
+# local notes and diagnostics (personal network details)
+PROJECT_MEMORY.md
+tools/diagnose-*.txt
+*.log

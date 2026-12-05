@@ -1,0 +1,9 @@
+<Solution>
+  <Folder Name="/src/">
+    <Project Path="src/DualLink.Core/DualLink.Core.csproj" />
+    <Project Path="src/DualLink/DualLink.csproj" />
+  </Folder>
+  <Folder Name="/tests/">
+    <Project Path="tests/DualLink.Tests/DualLink.Tests.csproj" />
+  </Folder>
+</Solution>
