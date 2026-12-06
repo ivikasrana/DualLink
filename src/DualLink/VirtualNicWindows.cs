@@ -36,6 +36,7 @@ internal sealed class VirtualNicController : IDisposable
     public static string HelperLog => Path.Combine(HelperFolder, "logs", "duallink.log");
 
     private long helperLogStart;
+    private string? helperLog;
 
     public bool Running => helper is { HasExited: false };
 
@@ -55,24 +56,36 @@ internal sealed class VirtualNicController : IDisposable
         if (Environment.ProcessPath is not { } exe) return "Cannot find DualLink.exe";
 
         string helperExe;
-        try
+        if (Elevation.IsElevated)
         {
-            helperExe = PrepareHelperCopy(exe);
+            // Already admin (started by the logon task): run the helper from this exe. Starting the user-writable
+            // %LocalAppData% copy from an elevated process would hand admin rights, without a prompt, to whatever
+            // replaced that file. The helper then logs into our own log file, so there is nothing to forward.
+            helperExe = exe;
+            helperLog = null;
         }
-        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        else
         {
-            Log?.Invoke($"Copying the helper to {HelperFolder} failed: {e}");
-            return $"Could not copy the helper to {HelperFolder}: {e.Message}";
+            try
+            {
+                helperExe = PrepareHelperCopy(exe);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Log?.Invoke($"Copying the helper to {HelperFolder} failed: {e}");
+                return $"Could not copy the helper to {HelperFolder}: {e.Message}";
+            }
+            helperLog = HelperLog;
         }
 
         stopEvent.Reset();
-        helperLogStart = File.Exists(HelperLog) ? new FileInfo(HelperLog).Length : 0;
+        helperLogStart = helperLog != null && File.Exists(helperLog) ? new FileInfo(helperLog).Length : 0;
         var psi = new ProcessStartInfo(helperExe)
         {
             UseShellExecute = true,
             Verb = "runas",
             WindowStyle = ProcessWindowStyle.Hidden,
-            WorkingDirectory = HelperFolder,
+            WorkingDirectory = Path.GetDirectoryName(helperExe)!,
             Arguments = $"--virtual-nic {Environment.ProcessId} {proxyPort}",
         };
         try
@@ -102,13 +115,14 @@ internal sealed class VirtualNicController : IDisposable
         }
     }
 
-    /// <summary>Copies DualLink.exe and tun\* to <see cref="HelperFolder"/> when they changed.</summary>
-    private static string PrepareHelperCopy(string exe)
+    /// <summary>Copies DualLink.exe and tun\* (those present) to <see cref="HelperFolder"/> when they changed.</summary>
+    internal static string PrepareHelperCopy(string exe)
     {
         var target = Path.Combine(HelperFolder, "DualLink.exe");
         CopyIfChanged(exe, target);
         foreach (var file in new[] { VirtualNic.Tun2SocksExe, VirtualNic.WintunDll })
-            CopyIfChanged(Path.Combine(ToolsFolder, file), Path.Combine(HelperFolder, "tun", file));
+            if (File.Exists(Path.Combine(ToolsFolder, file)))
+                CopyIfChanged(Path.Combine(ToolsFolder, file), Path.Combine(HelperFolder, "tun", file));
         return target;
     }
 
@@ -129,8 +143,8 @@ internal sealed class VirtualNicController : IDisposable
     {
         try
         {
-            if (!File.Exists(HelperLog)) return;
-            using var stream = new FileStream(HelperLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
+            if (helperLog == null || !File.Exists(helperLog)) return;
+            using var stream = new FileStream(helperLog, FileMode.Open, FileAccess.Read, FileShare.ReadWrite);
             if (stream.Length < helperLogStart) helperLogStart = 0; // rotated
             stream.Seek(helperLogStart, SeekOrigin.Begin);
             using var reader = new StreamReader(stream);

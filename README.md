@@ -26,7 +26,7 @@ that opens many connections use all links together. If a link drops, traffic mov
 
 - Windows 10/11 x64 (the published exe is self-contained, no .NET install needed).
 - For the phone link: an Android phone running [ProxyApp](https://github.com/ivikasrana/ProxyApp) in server mode.
-- For the virtual NIC: admin rights (one UAC prompt each time it starts).
+- For the virtual NIC: admin rights (one UAC prompt each time it starts, none with Start with Windows on).
 
 ## Use
 
@@ -56,7 +56,7 @@ Tray > **Virtual NIC (balance all apps)** adds a network adapter named **DualLin
 in `dist\tun`). Two routes, `0.0.0.0/1` and `128.0.0.0/1`, send all IPv4 traffic into it. It goes into the same
 balancer, so apps without proxy settings (games, Steam, git, curl, Windows Update) are spread over LAN + phone too.
 
-- Needs admin: one UAC prompt each time it starts. DualLink copies itself and `tun\` to `%LocalAppData%\DualLink\nic` and starts that copy elevated with `--virtual-nic` as a small helper, because admin processes can't see mapped or subst drive letters.
+- Needs admin: one UAC prompt each time it starts, unless DualLink already runs as admin (Start with Windows, below). Otherwise DualLink copies itself and `tun\` to `%LocalAppData%\DualLink\nic` and starts that copy elevated with `--virtual-nic` as a small helper, because admin processes can't see mapped or subst drive letters.
 - Turning it off, exiting DualLink, or DualLink crashing removes the adapter and the routes. The helper watches
   DualLink, and tun2socks lives in a kill-on-close job. Routes are `store=active`, so a reboot clears them too.
 - TCP is balanced per connection. UDP (DNS, QUIC, games, calls) always goes out over the LAN, through the
@@ -68,6 +68,31 @@ balancer, so apps without proxy settings (games, Steam, git, curl, Windows Updat
   adapter, so expect a 1-3 s drop when it starts and stops.
 - The Direct link is pinned to the LAN adapter (IP_UNICAST_IF) and the phone is on-link, so DualLink's own
   connections never loop back into the virtual NIC.
+
+## Start with Windows (no UAC prompts)
+
+Tray > **Start with Windows** registers a Task Scheduler task, **DualLink**, that starts DualLink at sign-in with
+"Run with highest privileges". You approve UAC once, when you turn it on. After that DualLink runs as
+administrator, so these open with no prompt:
+
+- the virtual NIC
+- tray > **Terminal (Admin)**: Windows Terminal as admin, like Start's right-click menu (PowerShell if Terminal
+  isn't installed)
+
+Details:
+
+- The task starts a copy in `C:\Program Files\DualLink` (the exe and `tun\`), not `dist\DualLink.exe`. A task
+  that runs a file you can write to as admin, with no prompt, would let any program swap that file and get admin
+  rights. Program Files can only be changed by admins. It also keeps working when `dist` is on a mapped drive.
+- Starting `dist\DualLink.exe` while Start with Windows is on hands over: if the Program Files copy is older or
+  the task is missing, it updates them (one UAC prompt). Then it starts the copy through the task (no prompt) and
+  exits. If that fails, DualLink keeps running from `dist` and the tray says why. Exit the tray before running a
+  new build, otherwise it only shows "already running".
+- Because DualLink runs as admin, everything it opens does too, including the proxy PowerShell/cmd windows.
+- Turning it off deletes the task and `C:\Program Files\DualLink`. If that copy is the one running, the folder
+  stays until you delete it.
+- If you had Start with Windows on in an older version (registry Run entry), the next start moves it to the task
+  (one UAC prompt).
 
 ## How it works
 

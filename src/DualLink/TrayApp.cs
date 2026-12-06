@@ -55,7 +55,9 @@ internal sealed class TrayApp : ApplicationContext
         timer.Start();
     }
 
-    public TrayApp()
+    /// <param name="autoStartChecked">Program already checked/updated the logon task (don't prompt again).</param>
+    /// <param name="autoStartProblem">What went wrong handing over to the Program Files copy, if anything.</param>
+    public TrayApp(bool autoStartChecked = false, string? autoStartProblem = null)
     {
         ui.CreateControl(); // owns the UI thread for BeginInvoke
         settings = Core.Settings.Load(Paths.Settings);
@@ -70,7 +72,7 @@ internal sealed class TrayApp : ApplicationContext
             FileLog.Write(m);
             Post(() => statusForm?.AddLogScreenOnly(m));
         };
-        FileLog.Write($"==== DualLink started from {Environment.ProcessPath}; settings: mode={settings.Mode} " +
+        FileLog.Write($"==== DualLink started from {Environment.ProcessPath}{(Elevation.IsElevated ? " (admin)" : "")}; settings: mode={settings.Mode} " +
                       $"weights LAN={(settings.LanAdapters.Count == 0 ? settings.DirectWeight.ToString() : string.Join("/", settings.LanAdapters.Select(a => $"{a.Name}:{a.Weight}")))} phone={settings.PhoneWeight} phone={settings.PhoneHost}:{settings.PhoneSocksPort}");
         engine.PhoneFound += info => Post(() => OnPhoneFound(info));
         virtualNic.Log += FileLog.Write;
@@ -98,6 +100,9 @@ internal sealed class TrayApp : ApplicationContext
                 ToolTipIcon.Info);
             _ = FindPhoneAsync(quiet: true);
         }
+        if (!autoStartChecked) _ = SyncAutoStartAsync();
+        else if (autoStartProblem != null)
+            Notify("Running from " + Path.GetDirectoryName(Environment.ProcessPath), autoStartProblem, ToolTipIcon.Warning);
     }
 
     private ContextMenuStrip BuildMenu()
@@ -138,6 +143,16 @@ internal sealed class TrayApp : ApplicationContext
                                      "through the balancer. UDP/DNS go out over the LAN. IPv6 is turned off while it runs.";
         virtualNicItem.Click += (_, _) => ToggleVirtualNic();
         menu.Items.Add(virtualNicItem);
+        menu.Items.Add(new ToolStripSeparator());
+
+        var adminTerminal = new ToolStripMenuItem("Terminal (Admin)")
+        {
+            ToolTipText = Elevation.IsElevated
+                ? "Opens Windows Terminal as administrator. DualLink runs as admin, so there is no UAC prompt."
+                : "Opens Windows Terminal as administrator (UAC prompt). Turn on Start with Windows to skip the prompt.",
+        };
+        adminTerminal.Click += (_, _) => TryRun(AdminTerminal.Open);
+        menu.Items.Add(adminTerminal);
         menu.Items.Add(new ToolStripSeparator());
 
         menu.Items.Add("Find phone now", null, (_, _) => _ = FindPhoneAsync(quiet: false));
@@ -328,11 +343,60 @@ internal sealed class TrayApp : ApplicationContext
         Save();
     }
 
-    private void ToggleAutoStart()
+    private async void ToggleAutoStart()
     {
-        settings.StartWithWindows = !settings.StartWithWindows;
-        TryRun(() => AutoStart.Set(settings.StartWithWindows));
-        Save();
+        var enable = !settings.StartWithWindows;
+        autoStartItem.Enabled = false;
+        try
+        {
+            var problem = await Task.Run(() => AutoStart.Set(enable));
+            FileLog.Write($"Start with Windows -> {(enable ? "on" : "off")}: {problem ?? "ok"}");
+            if (problem != null)
+            {
+                Notify("Start with Windows", problem, ToolTipIcon.Warning);
+                return;
+            }
+            settings.StartWithWindows = enable;
+            Save();
+            if (enable)
+                Notify("Start with Windows",
+                    "DualLink will start as administrator when you sign in: no UAC prompt for the virtual NIC or Terminal (Admin).",
+                    ToolTipIcon.Info);
+        }
+        catch (Exception e)
+        {
+            FileLog.Write($"Start with Windows failed: {e}");
+            Notify("Start with Windows", e.Message, ToolTipIcon.Error);
+        }
+        finally
+        {
+            autoStartItem.Enabled = true;
+            autoStartItem.Checked = settings.StartWithWindows;
+        }
+    }
+
+    /// <summary>
+    /// Moves an older "Start with Windows" setup (registry Run entry) to the logon task, and points the task at
+    /// this build after DualLink was updated. Costs one UAC prompt, only when something changed.
+    /// </summary>
+    private async Task SyncAutoStartAsync()
+    {
+        if (!settings.StartWithWindows) return;
+        try
+        {
+            if (!await Task.Run(AutoStart.NeedsUpdate)) return;
+            FileLog.Write("Start with Windows: registering the logon task for this build");
+            var problem = await Task.Run(() => AutoStart.Set(true));
+            if (problem != null)
+            {
+                FileLog.Write($"Start with Windows: {problem}");
+                Notify("Start with Windows not updated", problem, ToolTipIcon.Warning);
+            }
+        }
+        catch (Exception e)
+        {
+            FileLog.Write($"Start with Windows check failed: {e}");
+        }
     }
 
     private async Task FindPhoneAsync(bool quiet)

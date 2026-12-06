@@ -97,19 +97,6 @@ internal static class SystemProxy
     private static extern bool InternetSetOption(IntPtr hInternet, int option, IntPtr buffer, int length);
 }
 
-internal static class AutoStart
-{
-    private const string RunKey = @"Software\Microsoft\Windows\CurrentVersion\Run";
-    private const string Name = "DualLink";
-
-    public static void Set(bool enabled)
-    {
-        using var key = Registry.CurrentUser.CreateSubKey(RunKey);
-        if (enabled && Environment.ProcessPath is { } exe) key.SetValue(Name, $"\"{exe}\"");
-        else key.DeleteValue(Name, throwOnMissingValue: false);
-    }
-}
-
 internal static class ProxyTerminal
 {
     /// <summary>Opens PowerShell with the proxy variables set; any CLI tool started from it is balanced.</summary>
